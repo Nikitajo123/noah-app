@@ -1,9 +1,9 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { prisma } from "../db";
-import { requireAuth, requireRole } from "../auth";
+import { requireAuth, requireRole, type AuthUser } from "../auth";
 import { isAssigned } from "../access";
-import { closeIfAllDone, todayDate } from "../dayStatus";
+import { closeIfAllDone, dayDate, toDay, todayDate } from "../dayStatus";
 import {
   assignedProjectIds,
   canManageProject,
@@ -43,31 +43,48 @@ const listQuery = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
+// Orders this user may see: a worker only his own, a manager those in his gradbišča.
+async function scopeWhere(user: AuthUser): Promise<any> {
+  if (user.role === "DELAVEC") return { workers: { some: { userId: user.id } } };
+  return inProjects(await assignedProjectIds(user));
+}
+
 workOrdersRouter.get("/", async (req, res) => {
   const q = listQuery.safeParse(req.query);
   if (!q.success) return res.status(400).json({ error: "Napačen filter" });
   const { status, projectId, date } = q.data;
 
-  const where: any = {};
-  if (req.user!.role === "DELAVEC") where.workers = { some: { userId: req.user!.id } };
-  else Object.assign(where, inProjects(await assignedProjectIds(req.user!)));
+  const where = await scopeWhere(req.user!);
   // A projectId filter must stay inside the scope above, so it is combined with AND.
   if (projectId) where.AND = [{ projectId }];
   if (status === "open") where.status = { not: "ZAKLJUCEN" };
   else if (status) where.status = status;
-  if (date) {
-    const start = new Date(`${date}T00:00:00`);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 1);
-    where.dueDate = { gte: start, lt: end };
-  }
+  // date = Datum dela: only orders planned for that day.
+  if (date) where.workDate = dayDate(date);
 
   const orders = await prisma.workOrder.findMany({
     where,
     include: listInclude,
-    orderBy: { dueDate: "asc" },
+    orderBy: date ? { number: "asc" } : { dueDate: "asc" },
   });
   res.json(orders.map(shape));
+});
+
+// Days of one month (YYYY-MM) that have orders for this user, for the calendar dots.
+workOrdersRouter.get("/days", async (req, res) => {
+  const q = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) }).safeParse(req.query);
+  if (!q.success) return res.status(400).json({ error: "Napačen filter" });
+  const start = dayDate(`${q.data.month}-01`);
+  const end = new Date(start);
+  end.setUTCMonth(end.getUTCMonth() + 1);
+
+  const rows = await prisma.workOrder.findMany({
+    where: { ...(await scopeWhere(req.user!)), workDate: { gte: start, lt: end } },
+    select: { workDate: true },
+    distinct: ["workDate"],
+    orderBy: { workDate: "asc" },
+  });
+  res.json(rows.map((r) => r.workDate.toISOString().slice(0, 10)));
 });
 
 workOrdersRouter.get("/:id", async (req, res) => {
@@ -126,7 +143,7 @@ const createSchema = z.object({
   plannedUnit: z.string().optional(),
   plannedHours: z.number().optional(),
   dueDate: z.coerce.date(),
-  workDate: z.coerce.date().optional(),
+  workDate: z.coerce.date().transform(toDay),
   materials: z
     .array(z.string())
     .default([])
@@ -223,15 +240,17 @@ workOrdersRouter.delete("/:id", requireAdmin, async (req, res) => {
   res.json({ ok: true });
 });
 
+// Status changes a worker may make directly. A worker closes an order only through the
+// daily DA (photo of the finished work required, every worker DA), see saveDayStatus.
 const transitions: Record<string, string[]> = {
   NOV: ["V_DELU"],
-  V_DELU: ["ZAKLJUCEN", "PROBLEM"],
-  PROBLEM: ["V_DELU", "ZAKLJUCEN"],
+  V_DELU: ["PROBLEM"],
+  PROBLEM: ["V_DELU"],
   ZAKLJUCEN: [],
 };
 
 const statusSchema = z.object({
-  status: z.enum(["V_DELU", "ZAKLJUCEN", "PROBLEM"]),
+  status: z.enum(["V_DELU", "PROBLEM"]),
 });
 
 workOrdersRouter.patch("/:id/status", requireRole("DELAVEC"), async (req, res) => {
@@ -246,28 +265,6 @@ workOrdersRouter.patch("/:id/status", requireRole("DELAVEC"), async (req, res) =
   }
   if (!transitions[order.status].includes(parsed.data.status)) {
     return res.status(400).json({ error: "Ta prehod ni dovoljen" });
-  }
-
-  if (parsed.data.status === "ZAKLJUCEN") {
-    const running = await prisma.timeEntry.findFirst({
-      where: { workOrderId: id, endedAt: null },
-    });
-    if (running) {
-      return res.status(400).json({
-        error:
-          running.userId === userId
-            ? "Najprej končaj delo"
-            : "Delo še poteka pri drugem delavcu na tem nalogu",
-      });
-    }
-    const worked = await prisma.timeEntry.count({
-      where: { workOrderId: id, endedAt: { not: null } },
-    });
-    if (worked === 0) {
-      return res
-        .status(400)
-        .json({ error: "Najprej evidentiraj delo (Začni delo in Končaj delo)" });
-    }
   }
 
   const updated = await prisma.workOrder.update({

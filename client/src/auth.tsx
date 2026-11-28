@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { api, setToken, getToken } from "./api";
 import type { Role } from "./types";
 
@@ -21,6 +22,9 @@ const AuthContext = createContext<AuthState | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  // Cached data belongs to the logged-in user: drop it when the user changes,
+  // so the next person on a shared phone never sees it.
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     if (!getToken()) {
@@ -38,6 +42,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       method: "POST",
       body: JSON.stringify({ email, password }),
     });
+    queryClient.clear();
     setToken(r.token);
     setUser(r.user);
   }
@@ -45,6 +50,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   function logout() {
     setToken(null);
     setUser(null);
+    queryClient.clear();
   }
 
   return (

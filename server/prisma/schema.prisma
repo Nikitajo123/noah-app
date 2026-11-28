@@ -78,7 +78,7 @@ model WorkOrder {
   plannedUnit  String?
   plannedHours Float?
   dueDate      DateTime
-  workDate     DateTime          @default(now())
+  workDate     DateTime          @db.Date // Datum dela: Ljubljana calendar day
   status       OrderStatus       @default(NOV)
   materials    Material[]
   timeEntries  TimeEntry[]

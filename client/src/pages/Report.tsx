@@ -4,16 +4,10 @@ import { api, downloadPdf } from "../api";
 import ReportView from "../components/ReportView";
 import TeamReportView from "../components/TeamReportView";
 import { Skeleton } from "../components/States";
-import { IconBack, IconCheck, IconChevron, IconDownload, IconEdit } from "../components/Icons";
-import { formatTime } from "../format";
+import { IconCheck, IconDownload, IconEdit } from "../components/Icons";
+import DayPicker from "../components/DayPicker";
+import { dayText, formatTime, todayKey } from "../format";
 import type { DailyReportData, MyTeam, TeamReportData } from "../types";
-
-const todayKey = () => new Date().toLocaleDateString("sv-SE");
-const shiftDay = (key: string, by: number) => {
-  const d = new Date(`${key}T12:00:00`);
-  d.setDate(d.getDate() + by);
-  return d.toLocaleDateString("sv-SE");
-};
 
 function PersonalPanel({ date }: { date: string }) {
   const qc = useQueryClient();
@@ -26,7 +20,10 @@ function PersonalPanel({ date }: { date: string }) {
   const submit = useMutation({
     mutationFn: () =>
       api("/reports/submit", { method: "POST", body: JSON.stringify({ date }) }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["report", date] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["report", date] });
+      qc.invalidateQueries({ queryKey: ["report-days"] });
+    },
   });
 
   const pdf = useMutation({
@@ -228,36 +225,21 @@ export default function Report() {
   const view = my?.team ? mode : "mine";
 
   return (
-    <div className="pg">
+    <div className="pg report-pg">
       <header className="top">
         <h1>{view === "team" ? "Poročilo ekipe" : "Dnevno poročilo"}</h1>
-        <div className="date-nav">
-          <button
-            type="button"
-            className="day-btn"
-            aria-label="Prejšnji dan"
-            onClick={() => setDate(shiftDay(date, -1))}
-          >
-            <IconBack />
-          </button>
-          <input
-            className="date-input"
-            type="date"
-            value={date}
-            max={todayKey()}
-            onChange={(e) => e.target.value && setDate(e.target.value)}
-          />
-          <button
-            type="button"
-            className="day-btn"
-            aria-label="Naslednji dan"
-            disabled={date >= todayKey()}
-            onClick={() => setDate(shiftDay(date, 1))}
-          >
-            <IconChevron />
-          </button>
-        </div>
+        <p>
+          {date === todayKey() ? "Danes, " : ""}
+          {dayText(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
+        </p>
       </header>
+      <DayPicker
+        day={date}
+        onSelect={setDate}
+        source="reports"
+        max={todayKey()}
+        labels={{ todo: "poročilo ni oddano", done: "poročilo oddano" }}
+      />
 
       {my?.team && (
         <div className="seg">

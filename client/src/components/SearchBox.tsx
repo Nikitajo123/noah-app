@@ -13,16 +13,18 @@ export default function SearchBox({
   onChange,
   placeholder,
   label,
+  compact = false,
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder: string;
   label: string;
+  compact?: boolean;
 }) {
   return (
-    <div className="search">
+    <div className={compact ? "search compact" : "search"}>
       <span className="search-ic">
-        <IconSearch size={20} />
+        <IconSearch size={compact ? 18 : 20} />
       </span>
       <input
         type="search"

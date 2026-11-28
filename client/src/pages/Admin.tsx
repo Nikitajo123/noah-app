@@ -142,9 +142,10 @@ function OrderForm() {
       </label>
       <div className="two">
         <label className="field">
-          Datum
+          Datum dela
           <input
             type="date"
+            required
             value={workDate}
             onChange={(e) => e.target.value && setWorkDate(e.target.value)}
           />

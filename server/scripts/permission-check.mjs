@@ -102,6 +102,41 @@ if (kovacOrder) {
   await check("delavec izbriše nalog", worker, "DELETE", `/work-orders/${kovacOrder.id}`, undefined, 403);
 }
 
+console.log("\nDatum dela: nalogi po dnevih");
+const dayKey = (o) => o.workDate.slice(0, 10);
+const month = today.slice(0, 7);
+const isMarkos = (o) => o.workers.some((w) => w.id === marko.id);
+await check("delavec: nalogi za danes so samo njegovi in za danes", worker, "GET", `/work-orders?date=${today}`, undefined, 200, (list) =>
+  !Array.isArray(list) ? "ni seznam" : !list.every(isMarkos) ? "vidi tuje naloge" : list.some((o) => dayKey(o) !== today) ? "napačen dan" : ""
+);
+const lukaOnly = allOrders.find((o) => !isMarkos(o));
+if (lukaOnly) {
+  await check("delavec ne vidi tujega naloga na tisti dan", worker, "GET", `/work-orders?date=${dayKey(lukaOnly)}`, undefined, 200, (list) =>
+    list.some((o) => o.id === lukaOnly.id) ? "vidi tuj nalog" : ""
+  );
+}
+await check("napačen datum", worker, "GET", "/work-orders?date=28.11.2026", undefined, 400);
+await check("delavec: dnevi z nalogi v mesecu", worker, "GET", `/work-orders/days?month=${month}`, undefined, 200, (days) => {
+  if (!Array.isArray(days)) return "ni seznam";
+  const own = allOrders.filter((o) => isMarkos(o) && dayKey(o).startsWith(month));
+  const expected = [...new Set(own.map(dayKey))].sort().join(",");
+  return days.join(",") === expected ? "" : `pričakovano ${expected}, dobljeno ${days.join(",")}`;
+});
+await check("napačen mesec", worker, "GET", "/work-orders/days?month=2026-13", undefined, 400);
+await check("vodja dela: dnevi z nalogi", vd, "GET", `/work-orders/days?month=${month}`, undefined, 200);
+await check("delavec: dnevi poročil v mesecu", worker, "GET", `/reports/days?month=${month}`, undefined, 200, (d) =>
+  Array.isArray(d?.worked) && Array.isArray(d?.submitted) && [...d.worked, ...d.submitted].every((k) => k.startsWith(month))
+    ? ""
+    : "napačna oblika"
+);
+await check("dnevi poročil: napačen mesec", worker, "GET", "/reports/days?month=13-2026", undefined, 400);
+await check("nalog brez datuma dela ni mogoč", vd, "POST", "/work-orders", {
+  projectId: novak.id,
+  workerIds: [marko.id],
+  description: "x",
+  dueDate: today,
+}, 400);
+
 console.log("\nVodja dela");
 // Every manager role works on every gradbišče.
 await check("vodja dela vidi vsa gradbišča, tudi Hišo Kovač", vd, "GET", "/projects", undefined, 200, seesKovac);
@@ -124,6 +159,7 @@ const created = await check("vodja dela ustvari nalog v Hiši Novak", vd, "POST"
   workerIds: [marko.id],
   description: "Test pravic (izbriše se sam)",
   dueDate: today,
+  workDate: today,
   materials: ["vijaki"],
 }, 201);
 const testOrderId = created.data?.id;
@@ -180,10 +216,17 @@ if (testOrderId) {
     results.push(r.status === 201);
     console.log(`${r.status === 201 ? "PASS" : "FAIL"}  Luka naloži fotografijo končanega dela  (pričakovano 201, dobljeno ${r.status})`);
   }
+  const hoursFromNow = (h) => new Date(Date.now() + h * 3600_000).toISOString();
+  await check("delavec ne more sam nastaviti statusa Zaključen", lukaToken, "PATCH", `/work-orders/${testOrderId}/status`, { status: "ZAKLJUCEN" }, 400);
+  await check("začetek dela v prihodnosti ni mogoč", lukaToken, "POST", "/time/start", { workOrderId: testOrderId, at: hoursFromNow(1) }, 400);
+  await check("začetek dela pred več kot 24 urami ni mogoč", lukaToken, "POST", "/time/start", { workOrderId: testOrderId, at: hoursFromNow(-30) }, 400);
   await check("Luka začne delo", lukaToken, "POST", "/time/start", { workOrderId: testOrderId }, 201);
   await check("DA med delom ni mogoč", lukaToken, "PATCH", `/work-orders/${testOrderId}/day-status`, { done: true }, 400);
   await check("vodja ne more zaključiti, ko delo poteka", vd, "POST", `/work-orders/${testOrderId}/close`, undefined, 400);
+  await check("konec dela pred začetkom ni mogoč", lukaToken, "POST", "/time/end", { at: hoursFromNow(-1) }, 400);
+  await check("konec dela v prihodnosti ni mogoč", lukaToken, "POST", "/time/end", { at: hoursFromNow(1) }, 400);
   await check("Luka konča delo", lukaToken, "POST", "/time/end", {}, 200);
+  await check("nov začetek, ki se prekriva s končanim delom, ni mogoč", lukaToken, "POST", "/time/start", { workOrderId: testOrderId, at: hoursFromNow(-0.5) }, 400);
   await check("delavca z urami ni mogoče odstraniti", vd, "PATCH", `/work-orders/${testOrderId}`, { workerIds: [marko.id] }, 400);
   const glue = (await call(vd, "GET", `/work-orders/${testOrderId}`)).data.materials.find((m) => m.name === "lepilo");
   await check("Luka vnese porabo materiala", lukaToken, "PATCH", `/materials/${glue.id}`, { usedQty: 2 }, 200);

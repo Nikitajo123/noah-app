@@ -245,6 +245,7 @@ export type DailyOverviewGroup = {
     number: string;
     description: string;
     status: Status;
+    openDays: number | null;
     noHours: boolean;
     photos: number;
     workers: {
@@ -264,6 +265,7 @@ export type DailyOverviewGroup = {
     status: Status;
     workDate: string;
     daysOpen: number;
+    closedAt: string | null;
     workers: string[];
     lastNote: { text: string; date: string; by: string; done: boolean } | null;
   }[];

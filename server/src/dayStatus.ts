@@ -5,7 +5,17 @@ type Db = Prisma.TransactionClient | typeof prisma;
 
 // Calendar day in the server timezone (TZ=Europe/Ljubljana), stored as a UTC-midnight DATE.
 export function todayDate() {
-  return new Date(`${new Date().toLocaleDateString("sv-SE")}T00:00:00.000Z`);
+  return toDay(new Date());
+}
+
+// "YYYY-MM-DD" as a UTC-midnight DATE value.
+export function dayDate(key: string) {
+  return new Date(`${key}T00:00:00.000Z`);
+}
+
+// The Ljubljana calendar day of any moment, as a UTC-midnight DATE value.
+export function toDay(d: Date) {
+  return dayDate(d.toLocaleDateString("sv-SE", { timeZone: "Europe/Ljubljana" }));
 }
 
 // Each assigned worker's latest status (most recent day, then most recent edit).

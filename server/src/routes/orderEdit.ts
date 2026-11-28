@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { requireAuth } from "../auth";
+import { toDay } from "../dayStatus";
 import { canEditProjects, canManageProject, requireManager, scopedOrder } from "../permissions";
 import { listInclude, person, shape } from "./workOrders";
 
@@ -53,7 +54,7 @@ const editSchema = z.object({
   plannedQty: z.number().min(0).nullable().optional(),
   plannedUnit: z.string().trim().max(20).nullable().optional(),
   plannedHours: z.number().min(0).nullable().optional(),
-  workDate: z.coerce.date().optional(),
+  workDate: z.coerce.date().transform(toDay).optional(),
   dueDate: z.coerce.date().optional(),
   materials: z
     .array(z.object({ id: z.string().uuid().optional(), name: z.string().trim().min(1).max(200) }))

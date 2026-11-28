@@ -6,10 +6,10 @@ import StatusChip from "../components/StatusChip";
 import SearchBox, { matchesQuery } from "../components/SearchBox";
 import { EmptyState, Skeleton } from "../components/States";
 import { IconChevron } from "../components/Icons";
-import { formatHours } from "../format";
+import DayPicker from "../components/DayPicker";
+import { dayText as longDay, formatHours, todayKey } from "../format";
 import type { DailyOverviewData, DailyOverviewGroup, DayState, Project } from "../types";
 
-const todayKey = () => new Date().toLocaleDateString("sv-SE");
 const dayText = (iso: string) =>
   new Date(iso).toLocaleDateString("sl-SI", { day: "numeric", month: "numeric" });
 
@@ -85,16 +85,21 @@ export default function DailyOverview() {
     <div className="pg">
       <header className="top">
         <h1>Dnevni pregled</h1>
-        <p>Kaj so delavci danes naredili in kaj ostaja odprto</p>
+        <p>
+          {date === todayKey()
+            ? "Kaj so delavci danes naredili in kaj ostaja odprto"
+            : `Kaj so delavci naredili na dan ${longDay(date, { day: "numeric", month: "numeric", year: "numeric" })} in kaj je takrat ostalo odprto`}
+        </p>
       </header>
+      <DayPicker
+        day={date}
+        onSelect={setDate}
+        source="orders"
+        max={todayKey()}
+        labels={{ todo: "ima naloge", done: "ima naloge" }}
+      />
 
       <div className="filters">
-        <input
-          type="date"
-          aria-label="Datum"
-          value={date}
-          onChange={(e) => e.target.value && setDate(e.target.value)}
-        />
         <select aria-label="Gradbišče" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
           <option value="">Vsa gradbišča</option>
           {projects.data?.map((p) => (
@@ -135,6 +140,7 @@ export default function DailyOverview() {
                       <StatusChip status={o.status} />
                     </div>
                     <p className="dp-desc">{o.description}</p>
+                    {o.openDays != null && <p className="muted">Iz prejšnjih dni, odprt {daysText(o.openDays)}.</p>}
                     {o.workers.map((w) => (
                       <div key={w.id} className="dp-worker">
                         <div className="dp-wmain">
@@ -160,7 +166,11 @@ export default function DailyOverview() {
             ))}
 
             <h2 className="dp-title">Odprti nalogi</h2>
-            <p className="muted dp-sub">Nalogi iz prejšnjih dni, ki še niso zaključeni.</p>
+            <p className="muted dp-sub">
+              {date === todayKey()
+                ? "Nalogi iz prejšnjih dni, ki še niso zaključeni."
+                : "Nalogi iz prejšnjih dni, ki ta dan še niso bili zaključeni."}
+            </p>
             {withOpen.length === 0 && <EmptyState>Ni odprtih nalogov iz prejšnjih dni.</EmptyState>}
             {withOpen.map((g) => (
               <Group
@@ -182,6 +192,7 @@ export default function DailyOverview() {
                     <p className="muted">
                       Odprt {daysText(o.daysOpen)} (od {dayText(o.workDate)}). Delavci: {o.workers.join(", ")}.
                     </p>
+                    {o.closedAt && <p className="muted">Zaključen pozneje, {dayText(o.closedAt)}.</p>}
                     {o.lastNote ? (
                       <p className="dp-note">
                         {o.lastNote.by}, {dayText(o.lastNote.date)}: {o.lastNote.text}

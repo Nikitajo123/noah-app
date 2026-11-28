@@ -19,6 +19,9 @@ function dayInfo(key: string) {
   return { start, end, reportDate: new Date(`${key}T00:00:00.000Z`) };
 }
 
+const closedChange = { field: "status", new: "ZAKLJUCEN" };
+const daysBetween = (from: Date, to: Date) => Math.max(1, Math.round((to.getTime() - from.getTime()) / 86400000));
+
 type Group = {
   id: string;
   name: string;
@@ -50,7 +53,7 @@ dailyOverviewRouter.get("/", async (req, res) => {
       where: {
         ...where,
         OR: [
-          { workDate: day },
+          { workDate: reportDate },
           { dayStatuses: { some: { date: reportDate } } },
           { timeEntries: { some: { startedAt: day } } },
           { photos: { some: { takenAt: day } } },
@@ -66,13 +69,30 @@ dailyOverviewRouter.get("/", async (req, res) => {
       },
       orderBy: { number: "asc" },
     }),
+    // Open on that day: planned earlier and not closed yet, or closed only after that day
+    // (closing is recorded as a manager status edit or as the last worker DA).
     prisma.workOrder.findMany({
-      where: { ...where, status: { not: "ZAKLJUCEN" }, workDate: { lt: start } },
+      where: {
+        ...where,
+        workDate: { lt: reportDate },
+        OR: [
+          { status: { not: "ZAKLJUCEN" } },
+          { edits: { some: { createdAt: { gte: end }, changes: { array_contains: [closedChange] } } } },
+          { dayLogs: { some: { done: true, createdAt: { gte: end } } } },
+        ],
+      },
       include: {
         project: true,
         workers: { include: { user: person } },
+        edits: {
+          where: { changes: { array_contains: [closedChange] } },
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          select: { createdAt: true },
+        },
+        dayLogs: { where: { done: true }, orderBy: { createdAt: "desc" }, take: 1, select: { createdAt: true } },
         dayStatuses: {
-          where: { note: { not: null } },
+          where: { note: { not: null }, date: { lte: reportDate } },
           orderBy: [{ date: "desc" }, { updatedAt: "desc" }],
           take: 1,
           include: { user: person },
@@ -92,12 +112,18 @@ dailyOverviewRouter.get("/", async (req, res) => {
     return g;
   };
 
+  // An order worked on that day is shown only once, under that day.
+  const shownOnDay = new Set(dayOrders.map((o) => o.id));
+  const workDayStart = (d: Date) => new Date(d.toLocaleDateString("sv-SE") + "T00:00:00");
+
   for (const o of dayOrders) {
     groupOf(o.project).orders.push({
       id: o.id,
       number: o.number,
       description: o.description,
       status: o.status,
+      // Planned for an earlier day and still being worked on: how many days it has been open.
+      openDays: o.workDate < reportDate ? daysBetween(workDayStart(o.workDate), start) : null,
       noHours: o._count.timeEntries === 0,
       photos: o.photos.length,
       workers: o.workers.map(({ user }) => {
@@ -120,15 +146,23 @@ dailyOverviewRouter.get("/", async (req, res) => {
   }
 
   for (const o of openOrders) {
+    if (shownOnDay.has(o.id)) continue;
     const last = o.dayStatuses[0];
-    const workDay = new Date(o.workDate.toLocaleDateString("sv-SE") + "T00:00:00");
+    // Closed now but still open on that day: when it was closed (latest close event).
+    const closedAt =
+      o.status === "ZAKLJUCEN"
+        ? ([o.edits[0]?.createdAt, o.dayLogs[0]?.createdAt]
+            .filter((d): d is Date => !!d)
+            .sort((a, b) => b.getTime() - a.getTime())[0] ?? null)
+        : null;
     groupOf(o.project).open.push({
       id: o.id,
       number: o.number,
       description: o.description,
       status: o.status,
       workDate: o.workDate,
-      daysOpen: Math.max(1, Math.round((start.getTime() - workDay.getTime()) / 86400000)),
+      daysOpen: daysBetween(workDayStart(o.workDate), start),
+      closedAt,
       workers: o.workers.map((w) => w.user.name),
       lastNote: last
         ? { text: last.note, date: last.date, by: last.user.name, done: last.done }

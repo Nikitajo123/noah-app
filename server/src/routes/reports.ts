@@ -238,6 +238,42 @@ reportsRouter.get("/pdf", async (req, res) => {
   streamReportPdf(report, res, photoData);
 });
 
+// Calendar dots for the own daily report: days of a month (YYYY-MM) with report content
+// (same sources as buildReport) and days already submitted.
+reportsRouter.get("/days", async (req, res) => {
+  const q = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) }).safeParse(req.query);
+  if (!q.success) return res.status(400).json({ error: "Napačen filter" });
+  const userId = req.user!.id;
+  const first = new Date(`${q.data.month}-01T00:00:00.000Z`);
+  const next = new Date(first);
+  next.setUTCMonth(next.getUTCMonth() + 1);
+  // Moments: a little wider than the month, then filtered by the Ljubljana day.
+  const moments = { gte: new Date(first.getTime() - 86400000), lt: new Date(next.getTime() + 86400000) };
+  const dates = { gte: first, lt: next };
+
+  const [entries, logs, photos, statuses, reports] = await Promise.all([
+    prisma.timeEntry.findMany({ where: { userId, startedAt: moments }, select: { startedAt: true } }),
+    prisma.workLog.findMany({ where: { userId, createdAt: moments }, select: { createdAt: true } }),
+    prisma.photo.findMany({ where: { userId, takenAt: moments }, select: { takenAt: true } }),
+    prisma.orderDayStatus.findMany({ where: { userId, date: dates }, select: { date: true } }),
+    prisma.dailyReport.findMany({ where: { userId, status: "ODDANO", date: dates }, select: { date: true } }),
+  ]);
+
+  const local = (d: Date) => d.toLocaleDateString("sv-SE", { timeZone: "Europe/Ljubljana" });
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  const worked = new Set([
+    ...entries.map((e) => local(e.startedAt)),
+    ...logs.map((l) => local(l.createdAt)),
+    ...photos.map((p) => local(p.takenAt)),
+    ...statuses.map((s) => iso(s.date)),
+  ]);
+  const inMonth = (k: string) => k.startsWith(q.data.month);
+  res.json({
+    worked: [...worked].filter(inMonth).sort(),
+    submitted: reports.map((r) => iso(r.date)).sort(),
+  });
+});
+
 reportsRouter.post("/submit", requireRole("DELAVEC"), async (req, res) => {
   const parsed = z.object({ date: z.string().regex(dateRe).optional() }).safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: "Napačni podatki" });

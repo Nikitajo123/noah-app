@@ -128,8 +128,8 @@ export default function OrderEditForm({ order, onClose }: { order: WorkOrderDeta
       </label>
       <div className="two">
         <label className="field">
-          Datum
-          <input type="date" value={workDate} onChange={(e) => e.target.value && setWorkDate(e.target.value)} />
+          Datum dela
+          <input type="date" required value={workDate} onChange={(e) => e.target.value && setWorkDate(e.target.value)} />
         </label>
         <label className="field">
           Rok

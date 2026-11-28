@@ -49,59 +49,87 @@ async function main() {
     update: {},
     create: { name: "Tomaž Kranjc", email: "vodja.del@noah.si", passwordHash: hash, role: "VODJA_DEL" },
   });
+  // Datum dela relative to today (Ljubljana day), stored as a UTC-midnight DATE.
+  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Ljubljana" });
+  const day = (offset: number) => {
+    const d = new Date(`${today}T00:00:00.000Z`);
+    d.setUTCDate(d.getUTCDate() + offset);
+    return d;
+  };
 
-  await prisma.workOrder.upsert({
-    where: { number: "2026-00125" },
-    update: {},
-    create: {
+  const orders = [
+    {
       number: "2026-00125",
       projectId: novak.id,
-      managerId: vodja.id,
-      workers: { create: [{ userId: marko.id }] },
-      description: "Montaža zunanjih stenskih elementov na severni strani objekta.",
+      workerIds: [marko.id],
+      description: "Montaža zunanjih stenskih elementov na severni strani objekta",
       plannedQty: 8,
-      plannedUnit: "kos",
       plannedHours: 8,
-      dueDate: new Date(),
-      materials: {
-        create: [{ name: "stenski elementi" }, { name: "vijaki" }, { name: "tesnilni material" }],
-      },
+      workDate: day(0),
+      materials: ["stenski elementi", "vijaki", "tesnilni material"],
     },
-  });
-
-  await prisma.workOrder.upsert({
-    where: { number: "2026-00126" },
-    update: {},
-    create: {
+    {
       number: "2026-00126",
       projectId: muller.id,
-      managerId: vodja.id,
-      workers: { create: [{ userId: luka.id }, { userId: marko.id }] },
-      description: "Montaža strešne konstrukcije.",
+      workerIds: [luka.id, marko.id],
+      description: "Montaža strešne konstrukcije",
       plannedQty: 12,
-      plannedUnit: "kos",
       plannedHours: 10,
-      dueDate: new Date(),
-      materials: { create: [{ name: "strešniki" }, { name: "letve" }, { name: "žeblji" }] },
+      workDate: day(1),
+      materials: ["strešniki", "letve", "žeblji"],
     },
-  });
-
-  await prisma.workOrder.upsert({
-    where: { number: "2026-00127" },
-    update: {},
-    create: {
+    {
       number: "2026-00127",
       projectId: kovac.id,
-      managerId: vodja.id,
-      workers: { create: [{ userId: luka.id }] },
-      description: "Montaža notranjih sten v pritličju.",
+      workerIds: [luka.id],
+      description: "Montaža notranjih sten v pritličju",
       plannedQty: 6,
-      plannedUnit: "kos",
       plannedHours: 6,
-      dueDate: new Date(),
-      materials: { create: [{ name: "mavčne plošče" }, { name: "profili" }] },
+      workDate: day(-1),
+      materials: ["mavčne plošče", "profili"],
     },
-  });
+    {
+      number: "2026-00128",
+      projectId: kovac.id,
+      workerIds: [marko.id],
+      description: "Vgradnja oken v nadstropju",
+      plannedQty: 4,
+      plannedHours: 5,
+      workDate: day(0),
+      materials: ["okna", "montažna pena"],
+    },
+    {
+      number: "2026-00129",
+      projectId: novak.id,
+      workerIds: [marko.id],
+      description: "Izolacija podstrešja",
+      plannedQty: 40,
+      plannedHours: 8,
+      workDate: day(2),
+      materials: ["kamena volna", "parna zapora"],
+    },
+  ];
+
+  for (const o of orders) {
+    await prisma.workOrder.upsert({
+      where: { number: o.number },
+      // A re-seed moves the test orders to the current week again (and refreshes titles).
+      update: { workDate: o.workDate, description: o.description },
+      create: {
+        number: o.number,
+        projectId: o.projectId,
+        managerId: vodja.id,
+        workers: { create: o.workerIds.map((userId) => ({ userId })) },
+        description: o.description,
+        plannedQty: o.plannedQty,
+        plannedUnit: "kos",
+        plannedHours: o.plannedHours,
+        dueDate: o.workDate,
+        workDate: o.workDate,
+        materials: { create: o.materials.map((name) => ({ name })) },
+      },
+    });
+  }
 }
 
 main().finally(() => prisma.$disconnect());
